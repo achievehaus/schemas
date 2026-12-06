@@ -1,0 +1,238 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "definitions": {
+    "CaptureSettings": {
+      "properties": {
+        "frame_ceiling": {
+          "default": 6,
+          "description": "Ceiling on frames pulled off the compositor per second.\n\nNot optional, and not a tuning knob for scoring: every capture API\ndelivers at display refresh, so on a 144Hz monitor an uncapped session\nwould mean 144 GPU->CPU readbacks a second of a multi-megapixel surface\nfor a detector scoring two frames a second. `[detectors.toast] poll_hz`\nstill decides how often anything is *scored*; this bounds the readback.\n\n**Reaches the native path only.** `capture_source::build` returns an\n`ObsFrames` before this is ever read when `source = \"obs\"`, and\n`GetSourceScreenshot` is pull-based -- one round trip per `grab`, so\nthe rate there is whatever `poll_hz` asks for and there is nothing for\na ceiling to clamp. Under `\"auto\"` it caps the native half and lapses\nfor as long as the obs fallback is carrying the load.\n\nRenamed from `max_fps`, which read as a sibling of the `[obs] fps`\nof the day -- the recording framerate, which this has nothing to do\nwith. That key is gone (it is `provision::FPS` now); this one is a\nreadback ceiling and always was. The alias keeps existing configs\nloading.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "source": {
+          "allOf": [
+            {
+              "$ref": "#/definitions/CaptureSource"
+            }
+          ],
+          "default": "native"
+        }
+      },
+      "type": "object"
+    },
+    "CaptureSource": {
+      "description": "Where the *detector's* frames come from. Nothing here affects recording:\nthe replay buffer is OBS's job either way.",
+      "oneOf": [
+        {
+          "const": "auto",
+          "description": "Native where it works, obs-websocket otherwise. The fallback is decided\n**at runtime**, not by `#[cfg]`: a backend can compile fine and still be\nunusable (Wayland, macOS below 12.3, a denied screen-recording\npermission, a session that opens but never produces a frame).",
+          "type": "string"
+        },
+        {
+          "const": "native",
+          "description": "Force native; fail at startup rather than quietly falling back. For\nproving a backend works, and for a machine where a silent fallback to a\n200ms-per-frame path would be worse than an error.",
+          "type": "string"
+        },
+        {
+          "const": "obs",
+          "description": "`GetSourceScreenshot` over obs-websocket -- the original path.",
+          "type": "string"
+        }
+      ]
+    },
+    "LoggingSettings": {
+      "description": "`[logging]`: what the app's own log file records.",
+      "properties": {
+        "debug": {
+          "default": false,
+          "description": "Also write the app's debug lines -- every state change and every\ndetector tick -- into the log file. Off by default: they are for a\nproblem being chased, and they make the file many times longer.\nLive; `RUST_LOG`, when set, overrides it.",
+          "type": "boolean"
+        }
+      },
+      "type": "object"
+    },
+    "ObsSettings": {
+      "properties": {
+        "achievement_screenshot_timeout_secs": {
+          "default": 12,
+          "description": "Same idea as `grab_frame_timeout_secs`, for the *other*\n`ObsHandle::grab_frame` call site: `achievehaus_cliplibrary::\nscreenshot::run`'s one-shot `screen.png` capture, fired once per\ntrigger (any source) when `save_screenshots` is on. Default is much\nmore generous (12s vs. 2s) -- it isn't on any poll's critical path\n(nothing waits on it but that one background task), and missing it\nmeans losing that clip's screenshot entirely rather than just\nskipping a tick, so it's worth waiting a lot longer for.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "auto_apply": {
+          "default": false,
+          "description": "Write §6's replay-buffer settings into their profile at startup,\nwithout waiting to be asked on the OBS settings page.\n\nOff by default because that page exists to *get* that consent: these\nare writes into a profile the user owns, visible in OBS's own\nsettings dialog. On, only the rows the page refuses to let anyone\nskip are applied -- the ones without which no clip can be saved at\nall -- never the merely recommended ones.",
+          "type": "boolean"
+        },
+        "binary": {
+          "default": null,
+          "description": "Explicit path to the OBS binary. Empty = auto (bundled on Windows,\n`obs` from PATH on Linux).",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "close_on_exit": {
+          "default": false,
+          "description": "Close OBS when Achievehaus exits, **even one it did not start**.\n\nAn OBS *we* spawned is always closed with us -- that is constraint 4\n(buffer lifetime == app lifetime) and not negotiable, or a crashed\nexit leaks a process nobody can see. This switch is only about the\nother case, and it is a deliberate, opt-in relaxation of §7.2's\n\"never kill a process we did not spawn\".\n\nIt refuses while OBS is streaming, recording or running its virtual\ncamera, and refuses when more than one OBS is running (we would not\nknow which one is the one we were talking to). See\n`achievehaus_obs::close`.",
+          "type": "boolean"
+        },
+        "grab_frame_adaptive": {
+          "default": true,
+          "description": "Whether `grab_frame_timeout_secs` self-tunes upward under observed\ncontention (see above). `false` restores the old fixed-timeout\nbehavior exactly (every tick uses `grab_frame_timeout_secs`,\n`grab_frame_timeout_max_secs` is ignored) -- a troubleshooting\nescape hatch, not something most setups need to touch.",
+          "type": "boolean"
+        },
+        "grab_frame_timeout_max_secs": {
+          "default": 8,
+          "description": "Ceiling for the self-tuning timeout described above. Only consulted\nwhen `grab_frame_adaptive` is true. Bounds the worst case: even\nunder sustained contention, one poll tick never waits longer than\nthis for a screenshot.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "grab_frame_timeout_secs": {
+          "default": 2,
+          "description": "The *minimum* time the toast detector's per-tick\n`GetSourceScreenshot` (`ObsHandle::grab_frame`, called every\n`poll_hz`) is allowed before it's treated as failed and the tick is\nskipped -- see `achievehaus_obs::controller`. Never delays OBS-death\ndetection (that request is spawned off the supervisor actor's poll\nloop, not awaited inline), so raising this is safe; it only trades\n\"how long a busy game may stall a screenshot before we give up on\nit\" for \"how long a genuinely wedged socket takes to be treated as\nfailed\". When `grab_frame_adaptive` is on (the default), the actual\nper-tick timeout self-tunes above this floor from recently observed\ngrab latency (see `achievehaus_core::adaptive_timeout`) up to\n`grab_frame_timeout_max_secs`, so a demanding game (heavy CPU/GPU\ncontention with OBS's own render/readback) doesn't need this raised\nby hand -- it widens on its own and narrows back down once grabs are\nfast again. Separate from `achievement_screenshot_timeout_secs`\nbelow: this one gates a frequent, best-effort poll (skipping a tick\ncosts nothing but that tick), not the one-shot capture of an actual\nachievement.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "idle_disarm_delay_secs": {
+          "default": 30,
+          "description": "Under `[classification] mode = \"focused_only\"` only, how long the\nforeground has to stay off any game before the buffer disarms.\n\n`FocusedOnly` reports Desktop the instant a game loses focus, so\nwithout this an alt-tab would stop and restart the encoder -- far\nworse than leaving it running. Ignored under the default\n`CurrentGame` mode, where a game stays current while its process\nlives and alt-tab never flips the signal at all.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "launch": {
+          "default": true,
+          "description": "Start OBS when Achievehaus starts, if it is not already running.\n\n`false` means \"I will start OBS myself\" -- Achievehaus attaches to a\nrunning one and otherwise boots degraded, saying so, with the Status\nscreen's own retry as the way back once OBS is up. It never launches\nOBS behind you.\n\nAn OBS that was already running is *attached to* either way; this\nonly governs spawning one that is not.",
+          "type": "boolean"
+        },
+        "persist_changes": {
+          "default": false,
+          "description": "Leave those settings in their profile when Achievehaus exits.\n\nOff by default, which is §7.5: every clean exit hands the profile\nback exactly as it was found. The cost of that is the one reported on\n2026-09-20 -- `RecRB` goes back to `false`, so OBS builds no\nreplay-buffer output on its next start and the warning returns every\nlaunch. On, an applied change is applied once and stays.",
+          "type": "boolean"
+        },
+        "record_session": {
+          "default": false,
+          "description": "Also record the whole sitting with OBS's own recording, beside the\nreplay buffer: started when a game's buffer first arms, paused while\nthe buffer stands down for a pause, stopped when the game closes, and\nfiled into the session's folder (`recording/`) where the viewer's\nSession timeline plays it.\n\nOnly a recording **we** started is ever paused or stopped -- one the\nperson started in OBS is theirs, the same rule as constraint 9's\nbuffer, and while theirs runs ours is not started at all. And while\nours runs OBS *is* recording, so §7.6's guard holds profile writes\n(a changed clip window, a profile lock) until the game ends; only\nfollowing the game is let through, since it is our own recording it\nwould otherwise leave on the wrong window.",
+          "type": "boolean"
+        },
+        "recording_preset": {
+          "allOf": [
+            {
+              "$ref": "#/definitions/RecordingPreset"
+            }
+          ],
+          "default": "auto",
+          "description": "How the **Achievehaus profile** records (#68): the replay buffer and\nrecordings made in our own profile. Theirs are never touched by this\n-- a collection using one of their profiles records with that\nprofile's settings."
+        },
+        "replay_padding_secs": {
+          "default": 1,
+          "description": "Slack, in seconds, on top of what the replay buffer has to hold for\na clip to cover its whole window.\n\nWhat OBS is asked for is `pre_roll + post_roll + keyint + this`,\nand the middle term is **derived, not configured**: OBS trims the\nreplay buffer to whole keyframe intervals -- its muxer purges entire\nGOPs -- so what it holds is `(RecRBTime - keyint, RecRBTime]`, never\nexactly `RecRBTime`. Until 2026-09-26 this field was the only\npadding, sized at `1` for an encoder JSON the app used to write with\n`keyint_sec: 1`; against an adopted OBS on its encoder's default (250\nframes, 4.17s at 60fps) that left 161 of 161 measured clips 0-3s\nshort at the front. The recorder now reads the encoder's interval\n(`achievehaus_obs::keyint`) and pads by it, so the pre-roll is a\nfloor: a clip is never shorter than the window, and at most one\nkeyframe interval plus this longer, all of it at the front.\n\nRaise this only to be longer still; `0` is exact to the second.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "type": "object"
+    },
+    "RecordingPreset": {
+      "description": "A recording quality preset for the Achievehaus profile (#68).\n\nWhat each one means in OBS terms -- encoder, quality level, output size,\nframe rate -- is `achievehaus_obs::our_profile`'s; this is only the\nchoice. Six steps, lightest first, plus [`RecordingPreset::Auto`], the\ndefault: chosen for the machine (`our_profile::recommended`), since a\npreset can be more than a machine keeps up with (measured: 4K60 on the\nhighest quality skipped more than half its frames on an Apple Silicon\nMac) and a cap above the display buys nothing (a 1440x900 Mac recorded\n1440x900 on \"up to 1440p\").\n\n`high` is read as [`RecordingPreset::Max`], what it meant before there\nwere six (4K60, near-lossless): a saved choice keeps recording the same.",
+      "oneOf": [
+        {
+          "const": "auto",
+          "description": "Picked for this machine from its display and encoder.",
+          "type": "string"
+        },
+        {
+          "const": "saver",
+          "description": "Up to 720p, 30 fps.",
+          "type": "string"
+        },
+        {
+          "const": "light",
+          "description": "Up to 1080p, 30 fps.",
+          "type": "string"
+        },
+        {
+          "const": "standard",
+          "description": "Up to 1080p, 60 fps.",
+          "type": "string"
+        },
+        {
+          "const": "balanced",
+          "description": "Up to 1440p, 60 fps.",
+          "type": "string"
+        },
+        {
+          "const": "sharp",
+          "description": "Up to 1440p, 60 fps, near-lossless. Shown as \"High\".",
+          "type": "string"
+        },
+        {
+          "const": "max",
+          "description": "Up to 4K, 60 fps, near-lossless.",
+          "type": "string"
+        }
+      ]
+    }
+  },
+  "description": "`machine.json`: everything tied to this one computer, never roamed.\n`output_dir = None` resolves to the per-account default\n`<Videos>/Achievehaus/<account>/GameClips/`.",
+  "properties": {
+    "capture": {
+      "allOf": [
+        {
+          "$ref": "#/definitions/CaptureSettings"
+        }
+      ],
+      "default": {
+        "frame_ceiling": 6,
+        "source": "native"
+      }
+    },
+    "logging": {
+      "allOf": [
+        {
+          "$ref": "#/definitions/LoggingSettings"
+        }
+      ],
+      "default": {
+        "debug": false
+      }
+    },
+    "obs": {
+      "allOf": [
+        {
+          "$ref": "#/definitions/ObsSettings"
+        }
+      ],
+      "default": {
+        "achievement_screenshot_timeout_secs": 12,
+        "auto_apply": false,
+        "binary": null,
+        "close_on_exit": false,
+        "grab_frame_adaptive": true,
+        "grab_frame_timeout_max_secs": 8,
+        "grab_frame_timeout_secs": 2,
+        "idle_disarm_delay_secs": 30,
+        "launch": true,
+        "persist_changes": false,
+        "record_session": false,
+        "recording_preset": "auto",
+        "replay_padding_secs": 1
+      }
+    },
+    "output_dir": {
+      "default": null,
+      "type": [
+        "string",
+        "null"
+      ]
+    }
+  },
+  "title": "Achievehaus machine.json",
+  "type": "object"
+}

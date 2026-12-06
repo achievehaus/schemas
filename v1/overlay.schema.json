@@ -1,0 +1,307 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "definitions": {
+    "OverlayAnchor": {
+      "description": "Where the overlay's stack is anchored: four corners and four edge-middles.\nThe screen centre is deliberately not offered (RFC 0004): it is where a\ncrosshair lives.",
+      "enum": [
+        "top_left",
+        "top",
+        "top_right",
+        "left",
+        "right",
+        "bottom_left",
+        "bottom",
+        "bottom_right"
+      ],
+      "type": "string"
+    },
+    "OverlayDuration": {
+      "description": "`[overlay.duration]`: the band a card's own duration is clamped to.",
+      "properties": {
+        "max_secs": {
+          "default": 8,
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "min_secs": {
+          "default": 6,
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "type": "object"
+    },
+    "OverlayGame": {
+      "description": "`[overlay.games.\"<provider>:<id>\"]`: the per-game table.",
+      "properties": {
+        "painter": {
+          "allOf": [
+            {
+              "$ref": "#/definitions/PainterConsent"
+            }
+          ],
+          "default": "unasked"
+        },
+        "sound": {
+          "additionalProperties": {
+            "type": "string"
+          },
+          "default": {},
+          "description": "A kind's sound for this game: a file name in the app's sounds, or\n`\"none\"`. Keyed by the kind's snake_case name. No UI in v1.",
+          "type": "object"
+        }
+      },
+      "type": "object"
+    },
+    "OverlayKindSwitches": {
+      "description": "One switch per kind of card (RFC 0004, \"The kinds\"). The same shape serves\n\"show this kind\" and \"play this kind's sound\".",
+      "properties": {
+        "app_notice": {
+          "default": true,
+          "type": "boolean"
+        },
+        "clip_failed": {
+          "default": true,
+          "type": "boolean"
+        },
+        "clip_saved": {
+          "default": true,
+          "type": "boolean"
+        },
+        "not_recording": {
+          "default": true,
+          "type": "boolean"
+        },
+        "overlay_hidden_here": {
+          "default": true,
+          "type": "boolean"
+        },
+        "peek": {
+          "default": true,
+          "type": "boolean"
+        },
+        "recording_armed": {
+          "default": true,
+          "type": "boolean"
+        },
+        "recording_resumed": {
+          "default": true,
+          "type": "boolean"
+        },
+        "session_filed": {
+          "default": true,
+          "type": "boolean"
+        }
+      },
+      "type": "object"
+    },
+    "OverlaySize": {
+      "description": "The card's size setting; `achievehaus_overlay` turns it into a multiplier.",
+      "enum": [
+        "small",
+        "normal",
+        "large"
+      ],
+      "type": "string"
+    },
+    "OverlaySound": {
+      "description": "`[overlay.sound]`.",
+      "properties": {
+        "kinds": {
+          "allOf": [
+            {
+              "$ref": "#/definitions/OverlayKindSwitches"
+            }
+          ],
+          "default": {
+            "app_notice": true,
+            "clip_failed": true,
+            "clip_saved": true,
+            "not_recording": true,
+            "overlay_hidden_here": true,
+            "peek": false,
+            "recording_armed": true,
+            "recording_resumed": true,
+            "session_filed": false
+          },
+          "description": "A switch per kind."
+        },
+        "muted": {
+          "default": false,
+          "type": "boolean"
+        },
+        "volume": {
+          "default": 60,
+          "description": "0 to 100.",
+          "format": "uint8",
+          "maximum": 255,
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "type": "object"
+    },
+    "OverlaySource": {
+      "description": "`[overlay.sources.\"<id>\"]`: the per-source table (plugins; no UI in v1).",
+      "properties": {
+        "enabled": {
+          "default": true,
+          "type": "boolean"
+        },
+        "sound": {
+          "default": true,
+          "type": "boolean"
+        }
+      },
+      "type": "object"
+    },
+    "PainterConsent": {
+      "description": "What the person said about drawing inside a game (offer 3, RFC 0004).\nThe only stored half of \"draw inside the game\": *not needed*, *offered*\nand *refused* are derived from the self-check and the clearance rule, never\nkept, so no second copy can disagree.",
+      "oneOf": [
+        {
+          "const": "unasked",
+          "description": "Not asked yet.",
+          "type": "string"
+        },
+        {
+          "const": "yes",
+          "description": "The person's yes for this game: the switch on the game's row, on.",
+          "type": "string"
+        },
+        {
+          "const": "no",
+          "description": "\"Agora não\", or a yes withdrawn: asked again only when the person\nopens the game's row.",
+          "type": "string"
+        },
+        {
+          "const": "force",
+          "description": "**Test/dev only (`painter = \"force\"`):** use the painter as the sink\neven in a windowed or borderless game -- where the window overlay would\notherwise draw -- so the injection painter can be validated on its own,\nwithout the window overlay in the way. Still requires anti-cheat\nclearance (never forces injection into a protected game). No UI; set by\nhand in `config.toml`.",
+          "type": "string"
+        }
+      ]
+    }
+  },
+  "description": "`[overlay]`: the in-game overlay (RFC 0004). Everything that decides which\ncard, where and how long is `achievehaus_overlay`; this is what the person\nchose.",
+  "properties": {
+    "anchor": {
+      "allOf": [
+        {
+          "$ref": "#/definitions/OverlayAnchor"
+        }
+      ],
+      "default": "bottom_left"
+    },
+    "auto_painter": {
+      "default": true,
+      "description": "Whether a **clean** game (no anti-cheat found by any tier) is drawn into\nby the painter **by default**, with no per-game consent (the\npainter-default posture, `docs/overlay/painter-default-posture-proposal.md`).\nOn: a cleared clean game hooks on its own, and the person may still switch\none game to the window sink (the per-game selector adds it to\n[`Self::painter_denied`]). Off: the cautious person's opt-out -- a clean\ngame falls back to the window default plus the old per-game consent. VAC\nand refused anti-cheat games are unaffected either way (they are never\nauto-hooked). Default on.",
+      "type": "boolean"
+    },
+    "cards_at_once": {
+      "default": 3,
+      "description": "Slots in the stack, 1 to 3.",
+      "format": "uint8",
+      "maximum": 255,
+      "minimum": 0,
+      "type": "integer"
+    },
+    "duration": {
+      "allOf": [
+        {
+          "$ref": "#/definitions/OverlayDuration"
+        }
+      ],
+      "default": {
+        "max_secs": 8,
+        "min_secs": 6
+      }
+    },
+    "enabled": {
+      "default": true,
+      "type": "boolean"
+    },
+    "games": {
+      "additionalProperties": {
+        "$ref": "#/definitions/OverlayGame"
+      },
+      "default": {},
+      "type": "object"
+    },
+    "painter_denied": {
+      "default": [],
+      "description": "`\"<provider>:<id>\"` games the painter never runs in, baked into a\nbuild when a vendor or a game needs it (RFC 0004, decision 14).",
+      "items": {
+        "type": "string"
+      },
+      "type": "array"
+    },
+    "peek_hint": {
+      "default": true,
+      "description": "The slim row under a game's first card of each session, \"Ctrl+Shift+O\n· status\": says what the peek key is, like Steam's \"Press Shift+Tab\".\nRead live. It shows only while the peek itself is on (`show.peek` and a\nkey set).",
+      "type": "boolean"
+    },
+    "peek_key": {
+      "default": "Ctrl+Shift+O",
+      "type": "string"
+    },
+    "show": {
+      "allOf": [
+        {
+          "$ref": "#/definitions/OverlayKindSwitches"
+        }
+      ],
+      "default": {
+        "app_notice": true,
+        "clip_failed": true,
+        "clip_saved": true,
+        "not_recording": true,
+        "overlay_hidden_here": true,
+        "peek": true,
+        "recording_armed": true,
+        "recording_resumed": true,
+        "session_filed": true
+      },
+      "description": "Show switches, one per kind."
+    },
+    "size": {
+      "allOf": [
+        {
+          "$ref": "#/definitions/OverlaySize"
+        }
+      ],
+      "default": "normal"
+    },
+    "sound": {
+      "allOf": [
+        {
+          "$ref": "#/definitions/OverlaySound"
+        }
+      ],
+      "default": {
+        "kinds": {
+          "app_notice": true,
+          "clip_failed": true,
+          "clip_saved": true,
+          "not_recording": true,
+          "overlay_hidden_here": true,
+          "peek": false,
+          "recording_armed": true,
+          "recording_resumed": true,
+          "session_filed": false
+        },
+        "muted": false,
+        "volume": 60
+      }
+    },
+    "sources": {
+      "additionalProperties": {
+        "$ref": "#/definitions/OverlaySource"
+      },
+      "default": {},
+      "type": "object"
+    }
+  },
+  "title": "Achievehaus overlay.json",
+  "type": "object"
+}

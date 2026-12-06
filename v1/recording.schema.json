@@ -1,0 +1,24 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "description": "`recording.json`: the clip-length and screenshot knobs. (OBS/capture\n*preferences* join here in Phase 2; today they stay whole in `machine.json`.)",
+  "properties": {
+    "post_roll_secs": {
+      "default": 10,
+      "format": "uint32",
+      "minimum": 0,
+      "type": "integer"
+    },
+    "pre_roll_secs": {
+      "default": 30,
+      "format": "uint32",
+      "minimum": 0,
+      "type": "integer"
+    },
+    "save_screenshots": {
+      "default": true,
+      "type": "boolean"
+    }
+  },
+  "title": "Achievehaus recording.json",
+  "type": "object"
+}

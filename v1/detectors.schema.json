@@ -1,0 +1,492 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "definitions": {
+    "ConsoleSettings": {
+      "description": "`[console]`. The interactive stdin command console (`save` / `status` /\n`probe` / `help`). It is not itself a trigger source -- `[detectors]\nstdin` separately decides whether `save` is one of its commands -- so it\ngets its own section.",
+      "properties": {
+        "enabled": {
+          "default": true,
+          "description": "Run the stdin console. When `false`, any typed line just prints a\nhint that it must be enabled in config.toml -- except `reload`, which\nstill runs so that the edit which switches it back on can be applied\nwithout a relaunch.",
+          "type": "boolean"
+        }
+      },
+      "type": "object"
+    },
+    "DebugCaptureParts": {
+      "description": "Selects which artefacts a [`ToastAdvancedSettings::debug_capture_score`]\nhit writes.",
+      "oneOf": [
+        {
+          "const": "frame",
+          "description": "The full OBS screenshot only.",
+          "type": "string"
+        },
+        {
+          "const": "area",
+          "description": "The region the localizer searched only (anchor strip / `capture_region`).",
+          "type": "string"
+        },
+        {
+          "const": "toast",
+          "description": "The detection bounding box only.",
+          "type": "string"
+        },
+        {
+          "const": "all",
+          "description": "All of the above.",
+          "type": "string"
+        }
+      ]
+    },
+    "DetectorSettings": {
+      "properties": {
+        "builtin_plugins_dir": {
+          "default": "builtin-plugins",
+          "description": "Where detector sources live, as folders (RFC 0001). Two roots, one\nloader: what the app ships is seeded into `builtin_plugins_dir`;\nwhat the user or the community dropped in is in `plugins_dir`. A\nfolder in the second cannot redefine an id in the first.\n\nRelative paths are relative to the working directory, the same\nconvention `samples_dir` has always used.",
+          "type": "string"
+        },
+        "hotkey": {
+          "default": "F9",
+          "description": "Global hotkey (compiled behind the `hotkey` feature of\nachievehaus-detectors). A chord: `\"F9\"`, `\"Ctrl+Shift+S\"`,\n`\"Alt+F2\"`, `\"Ctrl+BracketLeft\"`. A function key may stand alone; a\nletter, digit, punctuation or navigation key needs Ctrl or Alt, because the poller cannot stop the\npress from also typing. `achievehaus_detectors::chord` has the rule.\n\nOff is written `hotkey = \"\"`, never by removing the key: a missing\nkey is the default, F9, so an unbound hotkey that left no trace in\nthe file came back bound on the next start.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "manual_cooldown_secs": {
+          "default": 3,
+          "description": "How long after a manual trigger another one counts as the same\nmoment and is dropped. `0` turns it off.\n\nThe manual counterpart to `[detectors.toast.overrides.*]\ncooldown_secs` -- \"wait after a match\" -- which the toast detector has\nalways had and the hotkey never did. One window shared by all three\nmanual sources (`hotkey`, `stdin`, `ui`), not one each: F9 and then\nthe UI's save button a moment apart is the same double-fire as F9\ntwice, and per-source windows would not see it.\n\nShort on purpose, and much shorter than the toast's 15s. This exists\nto absorb a bounced keypress, not to ration clips: a manual trigger is\nan assertion, so a second one 5 seconds later is someone meaning it.\nThe toast cooldown can afford to be long because it is guarding\nagainst one panel being read as several; there is no equivalent\nmisreading here.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "plugins_dir": {
+          "default": "plugins",
+          "type": "string"
+        },
+        "stdin": {
+          "default": true,
+          "description": "Whether the stdin console's manual-clip command (`save` / `s`) is\nregistered. It's a trigger source, hence a `[detectors]` toggle --\nbut it only exists when `[console] enabled` runs the console at all.",
+          "type": "boolean"
+        },
+        "toast": {
+          "allOf": [
+            {
+              "$ref": "#/definitions/ToastSettings"
+            }
+          ],
+          "default": {
+            "advanced": {
+              "debug_capture_cooldown_secs": 3,
+              "debug_capture_parts": "all",
+              "debug_capture_score": null,
+              "debug_dir": null,
+              "debug_enabled": false,
+              "debug_hotkey": null,
+              "debug_overlay": true
+            },
+            "enabled": true,
+            "game_change_suppression_secs": 2,
+            "negative_hotkey": null,
+            "ocr_models_dir": "ocr-models",
+            "samples_dir": "toast-samples",
+            "styles": []
+          },
+          "description": "Achievement-toast detector (screenshot polling + template match)."
+        }
+      },
+      "type": "object"
+    },
+    "ToastAdvancedSettings": {
+      "description": "`[detectors.toast.advanced]`. Live-detector debug knobs -- not part of\nthe detector's decision at all.",
+      "properties": {
+        "debug_capture_cooldown_secs": {
+          "default": 3,
+          "description": "Minimum seconds between `debug_capture_score` dumps for a single\nstyle -- a near-miss frequently lingers across many poll ticks.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "debug_capture_parts": {
+          "allOf": [
+            {
+              "$ref": "#/definitions/DebugCaptureParts"
+            }
+          ],
+          "default": "all",
+          "description": "What each `debug_capture_score` hit writes into its `captures/`\nsubfolder: just the full `Frame`, just the searched `Area` (anchor\nstrip / `capture_region`), just the `Toast` bbox crop, or `All`\nthree. Overlays follow `debug_overlay`."
+        },
+        "debug_capture_score": {
+          "default": null,
+          "description": "When set, any polled frame whose structural score for a style is at\nor above this *absolute* floor is dumped under `{debug_dir}/captures/`,\nfor threshold tuning. It is not relative to the style `threshold`, so\nset it just below that (e.g. `0.80` for a `0.88` style) or it fires\nfor most frames. `None` (default) disables it; only acts while\n`debug_enabled` with a `debug_dir` set.",
+          "format": "float",
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "debug_dir": {
+          "default": null,
+          "description": "Where the toast detector writes its live anchor-strip crop --\n`{dir}/{style}-strip-latest.png` every poll tick (overwritten in\nplace) and `{dir}/{style}-{HHMMSS}-confirmed.png` on every confirmed\ndetection -- for visually checking the crop region against a real\nrunning game. While `debug_enabled`, a rolling `detector.log` is\nwritten too -- in the desktop app's log folder (`logs/`), here in the\nheadless binary -- a text log (one line per poll tick plus a line for\nevery confirm / cooldown / suppression / game change / frame error),\nrotated to `detector.log.prev` past ~8 MiB, so a running session can\nbe reviewed from a file instead of the app's stdout; and the stdin\nconsole's `probe` command drops each run's score trace + per-style\nframe/area/toast shots into `{dir}/probes/probe-{HHMMSS}-s{score}/`.\n`None` (default) disables all of this regardless of\n`debug_enabled`. Kept separate from that flag so the path can stay\nconfigured and dumping can be toggled on/off without touching it.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "debug_enabled": {
+          "default": false,
+          "description": "Master on/off switch for debug artifacts: the live `debug_dir` dump\n(when a `debug_dir` is set) and a `debug/` bundle inside each\nachievement clip's folder (screen + toast crop + the normalized\ncandidate the matcher scored + the template).",
+          "type": "boolean"
+        },
+        "debug_hotkey": {
+          "default": null,
+          "description": "A key chord (see `[detectors] hotkey`) that dumps a debug bundle on demand, for exactly the\nframe on screen right now: `screen.png`, `toast.png`, the normalized\n`candidate.png` the matcher scored, and the `template.png` it scored\nagainst -- the same four files a real achievement clip's `debug/`\nfolder gets, without having to wait for (or reproduce) an\nachievement.\n\nThe style it scores with follows whatever is being played: a Steam\ngame is scored with `steam-toast`, Epic with `epic-pill`, GOG with\n`gog-pill`. On the desktop, or for a game whose launcher isn't\nrecognised, every enabled style is tried and the best-scoring one\nwins -- which is also the useful answer when the question is \"why\nisn't this being detected\".\n\n`None` (the default) disables it entirely; no key is polled.\nIndependent of `debug_enabled`, which gates the automatic dumps.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "debug_overlay": {
+          "default": true,
+          "description": "Whether debug images get annotated: the `debug_dir` per-tick strip\ncrops get the detection bbox, and `{clip}/debug/screen.png` gets both\nthe searched area (`capture_region` / anchor strip) and the detection\nbbox. The top-level `save_screenshots`-driven `{clip}/screen.png`\n(generic) and `{clip}/toast.png` (toast's own close-up) stay clean\nregardless.",
+          "type": "boolean"
+        }
+      },
+      "type": "object"
+    },
+    "ToastCaptureRegion": {
+      "description": "A user-drawn (or hand-typed) capture rectangle: `(x, y, width, height)`\npixels, measured against a `reference_width`x`reference_height` frame --\ntypically whatever resolution a settings UI's live preview happened to\nbe showing at pick-time. Resolved at runtime by scaling proportionally\nto the actual capture frame's size (`achievehaus_toastcore::scale_region`/\n`crop_region`), so it stays correct even if the live frame ends up a\ndifferent resolution than the one the box was drawn on.\n\nThis is the toast's own rectangle, not an area to hunt in: it says\nwhere the toast is *and* how big, so the style skips the anchor\nheuristic and the scale ladder both. Measured on this repo's corpus, an\nexact rect beats the anchor-strip search it replaces -- see\n`docs/detection/findings.md`. Draw it at the toast's size; a box much\nlarger scores the larger box and fails.\n\nEvery field is required once this table is present -- unlike the tuning\nknobs elsewhere in this file, a partially-specified rectangle isn't a\nsensible default to fall back on, so a typo'd/missing field is a TOML\nparse error rather than a silently-zeroed dimension.",
+      "properties": {
+        "height": {
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "reference_height": {
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "reference_width": {
+          "description": "Frame width/height this rectangle was measured against.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "width": {
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "x": {
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "y": {
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "reference_width",
+        "reference_height",
+        "x",
+        "y",
+        "width",
+        "height"
+      ],
+      "type": "object"
+    },
+    "ToastSettings": {
+      "description": "`[detectors.toast]`. The actual matching lives in\n`achievehaus-detectors`/`achievehaus-toastcore`; this is just its config, kept\nhere with the other contracts so `achievehaus-core` stays the one place\nconfig is defined.",
+      "properties": {
+        "advanced": {
+          "allOf": [
+            {
+              "$ref": "#/definitions/ToastAdvancedSettings"
+            }
+          ],
+          "default": {
+            "debug_capture_cooldown_secs": 3,
+            "debug_capture_parts": "all",
+            "debug_capture_score": null,
+            "debug_dir": null,
+            "debug_enabled": false,
+            "debug_hotkey": null,
+            "debug_overlay": true
+          },
+          "description": "Live-detector debug toggles. Not part of the matcher."
+        },
+        "enabled": {
+          "default": true,
+          "type": "boolean"
+        },
+        "game_change_suppression_secs": {
+          "default": 2,
+          "description": "Seconds to ignore every detection after the foreground game changes\n(the launcher's \"now tracking achievements\" toast fires right then\nand looks exactly like an unlock). `0` disables it. The matchers'\nbaselines are still reset on a game change regardless.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "negative_hotkey": {
+          "default": null,
+          "description": "A key chord (see `[detectors] hotkey`) that saves whatever the\ndetector is looking at *right now*\ninto `{samples_dir}/{style}/negative/` -- unset (the default) polls no\nkey at all. Needs the `hotkey` feature, same as `[detectors] hotkey`.\n\nThis is the collection half of `samples_dir`, and it is a key rather\nthan a file dialog because of when it gets used: the moment to flag a\nrock is the moment it just fired, mid-game, and anything that needs a\nwindow will not happen. What it writes is the *normalized candidate* --\nthe exact image the scorer compared -- so the exemplar and the thing it\nhas to reject are the same kind of object.\n\nTakes effect on the next `reload`; the engine reads the folder when it\nis built.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "ocr_models_dir": {
+          "default": "ocr-models",
+          "description": "Directory holding the `ocrs` model files (`text-detection.onnx` /\n`text-recognition.onnx`, or the older `.rten` pair) used to read the\nachievement name off a confirmed toast -- see\n`scripts/fetch-ocr-models.ps1`/`.sh`. Not part of the repo (too\nlarge); when this directory or either model file is\nmissing, OCR is silently skipped and the clip falls back to the\ngeneric \"Achievement\" label instead of failing the detector.",
+          "type": "string"
+        },
+        "overrides": {
+          "additionalProperties": {
+            "$ref": "#/definitions/ToastStyleOverride"
+          },
+          "description": "Per-built-in-style overrides, keyed by style name -- the user's tuning\nof a shipped style.\n\n**Not `config.toml`'s any more** (RFC 0001 step 3): each shipped style\nis a source folder, and its tuning lives in that folder's\n`settings.toml`. The runtime fills this map from the folders on load\nand writes it back to them on save, so everything that reads it --\nthe detector, the settings screen -- is unchanged. It is still *read*\nfrom `config.toml`, once, for the migration that moves an old install's\n`[detectors.toast.overrides.*]` into the folders; it is never written\nhere again.",
+          "type": "object",
+          "writeOnly": true
+        },
+        "samples_dir": {
+          "default": "toast-samples",
+          "description": "Where a style defined in this file (`styles` above) keeps its\nexemplars: `{samples_dir}/{style}/positive/*.png` and `negative/*.png`.\n\nA **positive** is another rendering of the same widget the style's\ntemplate describes; a **negative** is something that is emphatically\nnot a toast and scores like one anyway -- a candidate that matches a\nnegative better than any positive fails whatever it scored.\n\n**Not where a shipped style's are.** Steam, Epic and GOG are source\nfolders (RFC 0001), and their exemplars, ledger and tuning live in\n`builtin-plugins/<id>/` -- see `ToastSettings::source_dirs` and\n`docs/detection/exemplars.md`. An install from before that had them\nmoved out of here on its first boot after it. This directory is only\ncreated if a style of your own collects an exemplar; missing is not an\nerror. Read when the engine is built, so a file added by hand takes\neffect on the next `reload`.",
+          "type": "string"
+        },
+        "styles": {
+          "default": [],
+          "description": "User-defined styles, appended to the three built-ins (`steam-toast`,\n`epic-pill`, `gog-pill`). Each points at its own template PNG.",
+          "items": {
+            "$ref": "#/definitions/ToastStyleSettings"
+          },
+          "type": "array"
+        }
+      },
+      "type": "object"
+    },
+    "ToastStyleOverride": {
+      "description": "Per-built-in-style overrides, keyed by style name under\n`[detectors.toast.overrides.<name>]`. Every field a built-in style has is\noverridable this way -- `template_path`/`anchor` aren't, since a\nbuilt-in's whole point is shipping its own template and layout.",
+      "properties": {
+        "capture_region": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/ToastCaptureRegion"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "See `ToastStyleSettings::capture_region`. Lets a built-in style\n(e.g. `steam-toast`) get a precise manual region too, without\nredefining its template/anchor/threshold."
+        },
+        "cooldown_secs": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "enabled": {
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "extra_templates": {
+          "default": [],
+          "description": "Extra **positive** exemplar PNGs for this style, on top of its own\ntemplate and anything in `samples_dir`. For an exemplar that lives\noutside the drop-in folder.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "min_consecutive": {
+          "format": "uint",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "negative_margin": {
+          "default": null,
+          "description": "How far a candidate's best positive match must beat its best negative\none before it may fire. `0.0` (the default) is the plain\nnearest-neighbour rule; no effect when the style has no negatives.",
+          "format": "float",
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "negative_templates": {
+          "default": [],
+          "description": "**Negative** exemplar PNGs -- see `ToastSettings::samples_dir`.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "poll_hz": {
+          "format": "float",
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "strip_height_mult": {
+          "format": "float",
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "threshold": {
+          "format": "float",
+          "type": [
+            "number",
+            "null"
+          ]
+        }
+      },
+      "type": "object"
+    },
+    "ToastStyleSettings": {
+      "properties": {
+        "anchor": {
+          "description": "`\"bottom-right\"`, `\"top-center\"`, ...",
+          "type": "string"
+        },
+        "capture_region": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/ToastCaptureRegion"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "A precise, manually-specified crop box, in lieu of the\nanchor+margin+`strip_height_mult` heuristic above -- the foundation\nfor a future settings-UI region picker (user drags a box on a live\npreview screenshot; the UI saves exactly what it shows, no scale\nmath on its end). `None` (the default, and every built-in style\ntoday) keeps the anchor-derived crop. `anchor` still drives the\nlocalizer's horizontal position, so the region's edge nearest\n`anchor` should be flush (or close) to the real screen edge."
+        },
+        "cooldown_secs": {
+          "default": 15,
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "enabled": {
+          "default": true,
+          "type": "boolean"
+        },
+        "extra_templates": {
+          "default": [],
+          "description": "Extra positive exemplar PNGs, on top of `template_path` and anything\nin `ToastSettings::samples_dir`.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "min_consecutive": {
+          "default": 2,
+          "format": "uint",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "name": {
+          "type": "string"
+        },
+        "negative_margin": {
+          "default": 0.0,
+          "description": "See `ToastStyleOverride::negative_margin`.",
+          "format": "float",
+          "type": "number"
+        },
+        "negative_templates": {
+          "default": [],
+          "description": "Negative exemplar PNGs -- see `ToastSettings::samples_dir`.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "poll_hz": {
+          "default": 2.0,
+          "format": "float",
+          "type": "number"
+        },
+        "strip_height_mult": {
+          "default": 3.5,
+          "description": "Anchor-strip crop height, in toast-heights (the crop is always the\ntoast's own width x this many toast-heights tall, docked to the\nstyle's screen edge). 3.5 covers a stack of a couple of toasts plus\nslide-in for the shipped styles; a launcher with a very different\ntoast aspect ratio may want its own. Ignored when `capture_region`\nis set -- that replaces this whole heuristic with an exact box.",
+          "format": "float",
+          "type": "number"
+        },
+        "template_path": {
+          "default": null,
+          "description": "Template PNG path (required for user styles; built-ins compile theirs in).",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "threshold": {
+          "description": "Weighted structural sub-score (0-1) a polled frame must reach to\ncount as a hit; `min_consecutive` hits in a row confirm.",
+          "format": "float",
+          "type": "number"
+        }
+      },
+      "required": [
+        "name",
+        "anchor",
+        "threshold"
+      ],
+      "type": "object"
+    }
+  },
+  "description": "`detectors.json`: the detector sources and the stdin console.",
+  "properties": {
+    "console": {
+      "allOf": [
+        {
+          "$ref": "#/definitions/ConsoleSettings"
+        }
+      ],
+      "default": {
+        "enabled": true
+      }
+    },
+    "detectors": {
+      "allOf": [
+        {
+          "$ref": "#/definitions/DetectorSettings"
+        }
+      ],
+      "default": {
+        "builtin_plugins_dir": "builtin-plugins",
+        "hotkey": "F9",
+        "manual_cooldown_secs": 3,
+        "plugins_dir": "plugins",
+        "stdin": true,
+        "toast": {
+          "advanced": {
+            "debug_capture_cooldown_secs": 3,
+            "debug_capture_parts": "all",
+            "debug_capture_score": null,
+            "debug_dir": null,
+            "debug_enabled": false,
+            "debug_hotkey": null,
+            "debug_overlay": true
+          },
+          "enabled": true,
+          "game_change_suppression_secs": 2,
+          "negative_hotkey": null,
+          "ocr_models_dir": "ocr-models",
+          "samples_dir": "toast-samples",
+          "styles": []
+        }
+      }
+    }
+  },
+  "title": "Achievehaus detectors.json",
+  "type": "object"
+}

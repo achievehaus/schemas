@@ -1,0 +1,97 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "definitions": {
+    "KeepTagged": {
+      "description": "`[storage] keep_tagged`: which tagged clips the cap never deletes.",
+      "oneOf": [
+        {
+          "const": "off",
+          "description": "A tag protects nothing.",
+          "type": "string"
+        },
+        {
+          "const": "any",
+          "description": "Any tag protects its clip.",
+          "type": "string"
+        },
+        {
+          "const": "chosen",
+          "description": "Only the tags in `keep_tags` do.",
+          "type": "string"
+        }
+      ]
+    }
+  },
+  "description": "`[storage]`. How much of the disk the clip library is allowed to occupy,\nand what to do when it gets there.\n\n`max_gb` alone only measures: the UI shows how close the library is to it\nand warns at `warn_at_percent` of it. Automatically deleting a user's own\nrecordings is not a feature that should arrive as a side effect of a\nnumber in a config file, so the enforcement half is gated behind\n`delete_oldest_when_full`, which defaults off and has to be turned on\ndeliberately (issue #34). With it on, the oldest-recorded clips go first,\nonly until the library fits again, never one an exemption below keeps --\nand when what is left is all exempt, recording stops until there is room.\nThe rule is `achievehaus_cliplibrary::storage_cap`'s.",
+  "properties": {
+    "delete_oldest_when_full": {
+      "default": false,
+      "description": "Delete the oldest clips to stay under `max_gb`. Off unless asked for,\nand meaningless without `max_gb`.",
+      "type": "boolean"
+    },
+    "keep_current_session": {
+      "default": false,
+      "description": "Keep every clip of the session being recorded.",
+      "type": "boolean"
+    },
+    "keep_edited": {
+      "default": false,
+      "description": "Keep a clip the person renamed (it has a title of its own).",
+      "type": "boolean"
+    },
+    "keep_recordings": {
+      "default": false,
+      "description": "Keep `[obs] record_session`'s whole-session recordings.",
+      "type": "boolean"
+    },
+    "keep_tagged": {
+      "allOf": [
+        {
+          "$ref": "#/definitions/KeepTagged"
+        }
+      ],
+      "default": "off",
+      "description": "Keep tagged clips: none, any tag, or only `keep_tags`."
+    },
+    "keep_tags": {
+      "default": [],
+      "description": "The tags `keep_tagged = \"chosen\"` keeps. Matched as tags are\neverywhere (`tags::same_tag`), so case does not matter.",
+      "items": {
+        "type": "string"
+      },
+      "type": "array"
+    },
+    "max_gb": {
+      "default": null,
+      "description": "Soft cap on `output_dir`, in gigabytes. `None` = no cap, which is the\ndefault: this app records into a folder the user chose, and inventing\na limit for it is not ours to do uninvited.",
+      "format": "uint32",
+      "minimum": 0,
+      "type": [
+        "integer",
+        "null"
+      ]
+    },
+    "recycle": {
+      "default": false,
+      "description": "Move what `delete_oldest_when_full` removes to the Recycle Bin / Trash\ninstead of deleting it for good. Off: permanent is the default the\nmaintainer decided, since a bin on the same disk frees nothing until\nit is emptied.",
+      "type": "boolean"
+    },
+    "scan_interval_secs": {
+      "default": 60,
+      "description": "How often the library's size is re-measured, in seconds. A `stat` per\nfile over the whole tree -- cheap, but not free on a large library, so\nit is cached between ticks rather than recomputed per status poll.",
+      "format": "uint64",
+      "minimum": 0,
+      "type": "integer"
+    },
+    "warn_at_percent": {
+      "default": 90,
+      "description": "Warn once when the library grows past this share of `max_gb`, in\npercent. `0` never warns. Independent of `delete_oldest_when_full`:\nthe warning is what lets someone act before anything is deleted or\nrecording stops.",
+      "format": "uint8",
+      "maximum": 255,
+      "minimum": 0,
+      "type": "integer"
+    }
+  },
+  "title": "Achievehaus storage.json",
+  "type": "object"
+}

@@ -1,0 +1,43 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "definitions": {
+    "TelemetryLevel": {
+      "description": "`[telemetry] level`.",
+      "oneOf": [
+        {
+          "const": "unset",
+          "description": "The person has not picked between Basic and Detailed. Sends what\n[`Self::Basic`] sends, and is the only state in which the app asks.",
+          "type": "string"
+        },
+        {
+          "const": "off",
+          "description": "Not a choice any more: a config that still says `\"off\"` from an\nolder version applies as Basic. Kept so that config still parses, and\nas the \"share nothing\" level the telemetry crate's own tests drive.",
+          "type": "string"
+        },
+        {
+          "const": "basic",
+          "description": "Anonymous health: versions, counts, errors and log records with\nscrubbed text, crash records, timings, OBS version and encoder.",
+          "type": "string"
+        },
+        {
+          "const": "detailed",
+          "description": "Basic plus which detectors and games were involved -- including a\ngame's name in log and error text, which Basic redacts.",
+          "type": "string"
+        }
+      ]
+    }
+  },
+  "description": "`[telemetry]`. Only the person's choice lives here; the random\ninstallation ID it may lead to is per-user state, never this file, which\nis tracked (`achievehaus_telemetry::state`). What each level permits is\n[`crate::telemetry::allows`].",
+  "properties": {
+    "level": {
+      "allOf": [
+        {
+          "$ref": "#/definitions/TelemetryLevel"
+        }
+      ],
+      "default": "unset"
+    }
+  },
+  "title": "Achievehaus privacy.json",
+  "type": "object"
+}

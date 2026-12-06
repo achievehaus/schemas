@@ -1,0 +1,69 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "definitions": {
+    "PlayingMode": {
+      "description": "How the foreground-window classifier treats a game that's no longer the\nOS's focused window but whose process is still running (e.g. alt-tabbed\nout) -- see `achievehaus_cliplibrary::classify::resolve_sticky`. Affects\nboth the toast detector's game-gate (an achievement popping while\nalt-tabbed still gets detected -- OBS's Game Capture hooks the process,\nnot focus, so it keeps recording regardless) and the UI's `current_game`\ndisplay, plus -- via that same sticky state, not a second independent\nclassification -- which game a real trigger fired while alt-tabbed gets\nfoldered/session-keyed under (`achievehaus_cliplibrary::enricher`).",
+      "oneOf": [
+        {
+          "const": "current_game",
+          "description": "Default. A classified game stays \"current\" for as long as its\nprocess is alive, even after it loses foreground focus. Tied purely\nto process liveness, not a timer -- no grace-period knob to tune.",
+          "type": "string"
+        },
+        {
+          "const": "focused_only",
+          "description": "The literal foreground window, every tick -- losing focus (even for\nan instant) immediately reports Desktop. Kept as an opt-in for\nanyone who wants clips/sessions to track window focus rather than\nthe game process.",
+          "type": "string"
+        }
+      ]
+    }
+  },
+  "properties": {
+    "fetch_artwork": {
+      "default": false,
+      "description": "Whether game art a launcher keeps no copy of may be downloaded --\nthe Steam CDN, RetroAchievements' media -- for the games pages. Off\nuntil the person turns it on there: it is the one thing this sends\nthat they did not otherwise choose to (PRIVACY.md).",
+      "type": "boolean"
+    },
+    "force_game": {
+      "default": [],
+      "description": "Exe names (e.g. \"notepad.exe\") that must always classify as a game,\neven if no resolver knows them and they aren't fullscreen/borderless.\nChecked before the tiers; wins over `never_game`.",
+      "items": {
+        "type": "string"
+      },
+      "type": "array"
+    },
+    "heuristic_dwell_secs": {
+      "default": 10,
+      "description": "How long an *unrecognised* fullscreen app has to stay in front\nbefore it counts as a game. `0` switches the wait off.\n\nOnly the heuristic tier waits -- a Steam, Epic or GOG game is\nresolved by name and arms immediately. What this stops is the\nrecorder arming on transient fullscreen: a screenshot tool's\ncapture overlay (reported 2026-09-20), a splash, a borderless\nwindow that flashes past during an alt-tab.\n\nThe cost is that an emulator or a DRM-free game starts recording\nthis many seconds after it appears. See\n`achievehaus_cliplibrary::classify::HeuristicDwell`.",
+      "format": "uint64",
+      "minimum": 0,
+      "type": "integer"
+    },
+    "mode": {
+      "allOf": [
+        {
+          "$ref": "#/definitions/PlayingMode"
+        }
+      ],
+      "default": "current_game",
+      "description": "See [`PlayingMode`]. Default `CurrentGame`."
+    },
+    "name_from_window_title": {
+      "default": [],
+      "description": "Exe names whose tier-2 session name comes from the **window title**\nrather than the executable stem.\n\nFor a game that *is* its executable the stem is the right answer.\nFor a host process that runs other games it is not: PCSX2 running\nNFS: Underground 2 is `pcsx2-qt.exe`, so every PS2 title collapses\ninto one session called \"Pcsx2 Qt\" (issue #57). Its window title\nsays `Need for Speed - Underground 2`.\n\n**Opt-in per executable, and deliberately not a built-in list.**\nWhich processes are hosts is a per-machine judgement, and shipping\none would be guessing at somebody's toolchain -- the same reason\n`is_system_shell` names shell surfaces only. It is also not the\ndefault for every tier-2 window: plenty of titles carry a renderer\nsuffix (`Portal - Direct3D 9`) or an FPS counter, and the stem is\nthe better name there.\n\nMatched on the file name, case-insensitively, like the two lists\nabove. See `achievehaus_cliplibrary::classify::heuristic_name`.",
+      "items": {
+        "type": "string"
+      },
+      "type": "array"
+    },
+    "never_game": {
+      "default": [],
+      "description": "Exe names that must never classify as a game (e.g. a launcher or\noverlay that happens to run fullscreen). Checked before the tiers.",
+      "items": {
+        "type": "string"
+      },
+      "type": "array"
+    }
+  },
+  "title": "Achievehaus game-recognition.json",
+  "type": "object"
+}
